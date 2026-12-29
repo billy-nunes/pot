@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pot">
+<meta name="theme-color" content="#EEF3E8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Pot</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#EEF3E8;color:#1F3326;font:16px/1.4 -apple-system,Inter,system-ui,sans-serif}
+main{max-width:460px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 18px calc(96px + env(safe-area-inset-bottom))}
+h1,h2,.big{font-family:ui-serif,Georgia,serif}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:22px 0 8px}
+.sub{color:#46594C;font-size:14px}
+.card{background:#fff;border-radius:20px;padding:6px 16px;margin-top:12px}
+.hero{background:#D5E6C8;border-radius:20px;padding:16px 18px;margin-top:14px}
+.big{font-size:44px;font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid #DDE5D6}
+.row:last-child{border:0}
+.row b{white-space:nowrap}
+.bar{height:8px;border-radius:4px;background:#DDE5D6;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:#2F6B45}.bar i.over{background:#A8552E}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
+input,select{width:100%;height:44px;border-radius:12px;border:1.5px solid #9DB096;padding:0 12px;font:inherit;background:#fff;color:#1F3326}
+input[type=checkbox]{width:24px;height:24px;flex:none;accent-color:#2F6B45}
+input[type=file]{height:auto;padding:12px}
+select{width:auto;height:36px;font-size:13px}
+button{min-height:48px;border:0;border-radius:24px;background:#2F6B45;color:#fff;font:700 16px system-ui,sans-serif;width:100%;margin-top:14px;padding:0 16px}
+button.alt{background:#D5E6C8;color:#1F3326}.hero button.alt{background:#fff}
+.step{display:flex;gap:8px}.step button{margin-top:8px}
+nav{position:fixed;left:0;right:0;bottom:0;background:#EEF3E8;border-top:1px solid #DDE5D6;padding:8px 10px calc(8px + env(safe-area-inset-bottom));display:flex;gap:4px;justify-content:center}
+nav button{margin:0;background:none;color:#46594C;max-width:110px;min-height:44px;font-size:14px}
+nav button.on{background:#2F6B45;color:#fff}
+.fixedrow{display:flex;gap:8px;margin-top:8px}.fixedrow input:last-child{width:110px;flex:none}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+const KEY='pot.v1';
+const HOLIDAYS=['2026-12-25','2026-12-28','2027-03-26','2027-03-29','2027-12-27','2027-12-28'];
+const blank=()=>({pay:0,fixed:[],target:1500,emergency:0,save:null,tx:{},rules:{},ticks:{}});
+let S=blank();
+try{S=Object.assign(blank(),JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+let view=S.pay?'payday':'setup', msg='';
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){msg='Could not save on this phone.'}};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=n=>(n<0?'−£':'£')+Math.round(Math.abs(n)).toLocaleString('en-GB');
+const ten=n=>Math.round(n/10)*10;
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const nice=s=>new Date(s+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+
+function payday(y,m){const d=new Date(y,m,28,12);while(d.getDay()%6===0||HOLIDAYS.includes(iso(d)))d.setDate(d.getDate()-1);return d}
+function cycle(today){
+  let y=today.getFullYear(),m=today.getMonth();
+  if(iso(today)<iso(payday(y,m)))m--;
+  const a=payday(y,m),b=payday(y,m+1);
+  return {from:iso(a),to:iso(b),days:Math.round((b-a)/864e5)};
+}
+
+function parseCSV(t){
+  const rows=[];let row=[],f='',q=false;
+  t=t.replace(/^\uFEFF/,'');
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;
+    else if(c===','){row.push(f);f=''}
+    else if(c==='\n'){row.push(f.replace(/\r$/,''));rows.push(row);row=[];f=''}
+    else f+=c}
+  if(f||row.length){row.push(f);rows.push(row)}
+  return rows;
+}
+function importCSV(text){
+  const rows=parseCSV(text),head=rows.shift()||[];
+  const col=n=>head.indexOf(n);
+  const need=['Transaction ID','Date','Type','Name','Category','Amount'];
+  if(need.some(n=>col(n)<0))return 'That does not look like a Monzo CSV export.';
+  let added=0,skipped=0;
+  for(const r of rows){
+    const id=r[col('Transaction ID')],d=(r[col('Date')]||'').split('/'),amt=Number(r[col('Amount')]);
+    if(!id||d.length!==3||!isFinite(amt))continue;
+    if(S.tx[id]){skipped++;continue}
+    S.tx[id]={d:d[2]+'-'+d[1]+'-'+d[0],t:r[col('Type')],n:r[col('Name')],c:r[col('Category')],a:amt};
+    added++;
+  }
+  store();
+  return added+' new transactions added'+(skipped?', '+skipped+' already there':'')+'.';
+}
+
+const NAMES={basics:'Phone and basics',food:'Food and travel',spend:'Spending',holiday:'Holidays',fixed:'Bills (fixed)',ignore:'Ignore'};
+function bucket(x){
+  if(x.t==='Pot transfer')return 'ignore';
+  if(x.a>=500&&x.c==='Income')return 'ignore';
+  const rule=S.rules[x.n]; if(rule)return rule;
+  if(x.a<0&&S.fixed.some(f=>Math.abs(-x.a-f.amount)<0.005&&(x.t!=='Card payment'||x.n.toLowerCase().includes(f.name.toLowerCase()))))return 'fixed';
+  if(/anthropic|openai|chatgpt|voxi|gym/i.test(x.n))return 'basics';
+  if(['Bills','Personal care','Finances'].includes(x.c))return 'basics';
+  if(['Groceries','Transport'].includes(x.c))return 'food';
+  if(x.c==='Holidays')return 'holiday';
+  return 'spend';
+}
+const list=()=>Object.entries(S.tx).map(([id,x])=>({id,...x}));
+function history(){
+  const all=list(); if(!all.length)return null;
+  const dates=all.map(x=>x.d).sort(),last=dates[dates.length-1];
+  const lim=new Date(last+'T12:00');lim.setDate(lim.getDate()-91);
+  const from=iso(lim)>dates[0]?iso(lim):dates[0];
+  const days=Math.round((new Date(last)-new Date(from))/864e5)+1;
+  const sum={basics:0,food:0,spend:0};
+  for(const x of all){const b=bucket(x);if(x.d>=from&&b in sum)sum[b]-=x.a}
+  for(const k in sum)sum[k]=Math.max(0,sum[k]*30.44/Math.max(days,28));
+  return {...sum,days,last};
+}
+function plan(){
+  const h=history(); if(!h||!S.pay)return null;
+  const fixed=S.fixed.reduce((a,f)=>a+f.amount,0),free=S.pay-fixed;
+  const basics=ten(h.basics),food=ten(h.food*0.92);
+  const room=free-basics-food;
+  const floor=ten(h.spend*0.55);
+  const rec=Math.max(0,Math.min(ten(free*0.2),Math.floor((room-floor)/10)*10));
+  const save=S.save===null?rec:Math.max(0,Math.min(S.save,Math.max(0,Math.floor(room/10)*10)));
+  const full=S.emergency>=S.target;
+  const em=full?0:ten(save*0.6),hol=ten(save*0.2),house=Math.max(0,save-em-hol);
+  return {h,fixed,free,basics,food,spend:room-save,save,rec,em,house,hol,was:h.basics+h.food+h.spend};
+}
+
+const row=(a,b,sub)=>`<div class="row"><div>${a}${sub?`<div class="sub">${sub}</div>`:''}</div><b>${b}</b></div>`;
+function vPayday(){
+  const p=plan();
+  if(!p)return `<h1>Payday</h1><div class="hero">${S.pay?'Import your Monzo CSV to get your split.':'Add your pay and fixed costs first.'}</div><button data-go="${S.pay?'import':'setup'}">${S.pay?'Import CSV':'Set up'}</button>`;
+  if(p.free-p.basics-p.food<0)return `<h1>Payday</h1><div class="hero">Fixed costs and essentials come to more than your pay. Check the figures in Setup.</div><button data-go="setup">Setup</button>`;
+  const key=cycle(new Date()).from;
+  const pots=[['bills','Bills',p.fixed,'Fixed costs'],['basics','Phone and basics',p.basics,''],['food','Food and travel',p.food,money(p.food*12/52)+' a week'],['spend','Spending',p.spend,money(p.spend*12/52)+' a week. Eating out, shopping, going out'],['em','Emergency fund',p.em,'Until it reaches '+money(S.target)],['house','House',p.house,'Lifetime ISA'],['hol','Holidays',p.hol,'']].filter(x=>x[2]>0);
+  return `<h1>Payday</h1><div class="sub">Pay day ${nice(cycle(new Date()).to)} is next. Move money in this order.</div>
+  <div class="hero"><div class="sub">Save each month</div><div class="big">${money(p.save)}</div><div class="sub">${money(p.save*12)} a year${p.save===p.rec?' · suggested':' · suggested '+money(p.rec)}</div>
+  <div class="step"><button class="alt" data-save="-10">− £10</button><button class="alt" data-save="10">+ £10</button></div></div>
+  <div class="card">${pots.map(([k,n,v,s])=>`<label class="row" style="margin:0;font-weight:400"><input type="checkbox" data-tick="${key}|${k}" ${S.ticks[key+'|'+k]?'checked':''}><div style="flex:1">${n}${s?`<div class="sub">${s}</div>`:''}</div><b>${money(v)}</b></label>`).join('')}</div>
+  <p class="sub">Spending outside bills: ${money(p.basics+p.food+p.spend)} a month, against about ${money(p.was)} lately.${p.h.days<80?' Estimate: under three months of data.':''} If pay is higher than ${money(S.pay)}, put the extra in the emergency fund.</p>
+  <p class="sub">The app does not move money. Tick each pot once you have done it in Monzo.</p>`;
+}
+function vMonth(){
+  const p=plan(); if(!p)return `<h1>This month</h1><div class="hero">Import your CSV first.</div><button data-go="import">Import CSV</button>`;
+  let c=cycle(new Date()),note='';
+  const inC=()=>list().filter(x=>x.d>=c.from&&x.d<c.to);
+  if(!inC().length){c=cycle(new Date(p.h.last+'T12:00'));note='Nothing imported for the current month yet, so this is an earlier one. '}
+  const tx=inC().filter(x=>bucket(x)!=='ignore').sort((a,b)=>b.d.localeCompare(a.d));
+  const spent=k=>Math.max(0,-tx.filter(x=>bucket(x)===k).reduce((a,x)=>a+x.a,0));
+  const bars=['basics','food','spend'].map(k=>{const s=spent(k),lim=p[k],left=lim-s;
+    return `<div class="row"><div style="flex:1">${NAMES[k]}<div class="sub">${money(s)} of ${money(lim)}</div><div class="bar"><i class="${left<0?'over':''}" style="width:${Math.min(100,lim?s/lim*100:100)}%"></i></div></div><b>${left<0?money(-left)+' over':money(left)+' left'}</b></div>`}).join('');
+  const taken=list().filter(x=>x.d>=c.from&&x.d<c.to&&x.t==='Pot transfer'&&/emergency|safety|saving|house|holiday/i.test(x.n)).reduce((a,x)=>a+x.a,0);
+  const hol=spent('holiday');
+  return `<h1>This month</h1><div class="sub">${nice(c.from)} to ${nice(c.to)}. ${note}Data up to ${nice(p.h.last)}.</div>
+  <div class="card">${bars}${hol?row('Holidays (from holiday pot)',money(hol)):''}</div>
+  ${taken>0?`<div class="hero">You took ${money(taken)} more out of savings pots than you put in. If that keeps happening, lower the saving amount.</div>`:''}
+  <h2>Transactions</h2><div class="sub">Change a pot and the app remembers it for that name.</div>
+  <div class="card">${tx.map(x=>`<div class="row"><div style="min-width:0">${esc(x.n)}<div class="sub">${nice(x.d)} · ${x.a>0?'+':''}£${Math.abs(x.a).toFixed(2)}</div></div><select data-rule="${esc(x.n)}">${Object.entries(NAMES).map(([k,n])=>`<option value="${k}" ${bucket(x)===k?'selected':''}>${n}</option>`).join('')}</select></div>`).join('')||'<div class="row">None</div>'}</div>`;
+}
+function vImport(){
+  const h=history();
+  return `<h1>Import</h1><div class="sub">Monzo: open your card, tap the three dots, Bank statements, export CSV.</div>
+  <div class="hero">${h?Object.keys(S.tx).length+' transactions, up to '+nice(h.last):'Nothing imported yet.'}</div>
+  <label for="csv">Choose your CSV file</label><input id="csv" type="file" accept=".csv,text/csv">
+  <p class="sub">The file is read on this phone and sent nowhere. Importing the same rows twice is safe.</p>`;
+}
+function vSetup(){
+  const f=S.fixed.concat([{name:'',amount:''},{name:'',amount:''}]);
+  return `<h1>Setup</h1><div class="sub">You only do this once.</div>
+  <label for="pay">Monthly take-home to plan on (£)</label><input id="pay" inputmode="decimal" value="${S.pay||''}">
+  <label>Fixed costs: rent, debts, gym and so on</label>
+  <div id="fixed">${f.map(x=>`<div class="fixedrow"><input placeholder="Name" value="${esc(x.name)}"><input placeholder="£" inputmode="decimal" value="${x.amount}"></div>`).join('')}</div>
+  <button class="alt" id="more">Add another cost</button>
+  <label for="target">Emergency fund target (£)</label><input id="target" inputmode="decimal" value="${S.target}">
+  <label for="emergency">In the emergency fund now (£)</label><input id="emergency" inputmode="decimal" value="${S.emergency}">
+  <button id="savesetup">Save</button>
+  <h2>Backup</h2><div class="sub">The file holds your transactions. Keep it in Files, never on GitHub.</div>
+  <button class="alt" id="backup">Save a backup</button>
+  <label for="restore">Restore from a backup</label><input id="restore" type="file" accept=".json,application/json">
+  <button class="alt" id="wipe">Delete all data on this phone</button>`;
+}
+const VIEWS={payday:['Payday',vPayday],month:['Month',vMonth],import:['Import',vImport],setup:['Setup',vSetup]};
+function render(){
+  $('#app').innerHTML=(msg?`<div class="hero">${esc(msg)}</div>`:'')+VIEWS[view][1]();
+  $('#nav').innerHTML=Object.entries(VIEWS).map(([k,v])=>`<button data-go="${k}" class="${k===view?'on':''}">${v[0]}</button>`).join('');
+}
+const num=v=>Math.max(0,Number(String(v).replace(/[^0-9.]/g,''))||0);
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  if(b.dataset.go){view=b.dataset.go;msg='';render();scrollTo(0,0)}
+  else if(b.dataset.save){const p=plan();S.save=Math.max(0,Math.min(p.save+Number(b.dataset.save),Math.floor((p.free-p.basics-p.food)/10)*10));store();render()}
+  else if(b.id==='more')$('#fixed').insertAdjacentHTML('beforeend','<div class="fixedrow"><input placeholder="Name"><input placeholder="£" inputmode="decimal"></div>');
+  else if(b.id==='savesetup'){
+    S.pay=num($('#pay').value);S.target=num($('#target').value);S.emergency=num($('#emergency').value);
+    S.fixed=[...document.querySelectorAll('.fixedrow')].map(r=>{const [n,a]=r.querySelectorAll('input');return{name:n.value.trim()||'Cost',amount:num(a.value)}}).filter(x=>x.amount>0);
+    store();if(!S.pay){msg='Add your pay.';render();return}
+    view=history()?'payday':'import';msg='Saved.';render();scrollTo(0,0)}
+  else if(b.id==='backup'){
+    const file=new File([JSON.stringify(S)],'pot-backup.json',{type:'application/json'});
+    if(navigator.canShare&&navigator.canShare({files:[file]}))navigator.share({files:[file]}).catch(()=>{});
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}}
+  else if(b.id==='wipe'&&confirm('Delete all Pot data on this phone?')){S=blank();store();view='setup';msg='Deleted.';render()}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  if(t.id==='csv'&&t.files[0]){msg=importCSV(await t.files[0].text());if(history()&&S.pay)view='payday';render();scrollTo(0,0)}
+  else if(t.id==='restore'&&t.files[0]){try{const d=JSON.parse(await t.files[0].text());if(!d.tx||!Array.isArray(d.fixed))throw 0;
+      d.fixed=d.fixed.map(f=>({name:String(f.name),amount:num(f.amount)}));
+      for(const x of Object.values(d.tx)){x.a=Number(x.a)||0;x.d=String(x.d).replace(/[^0-9-]/g,'')}
+      for(const k of ['pay','target','emergency'])d[k]=num(d[k]);
+      S=Object.assign(blank(),d);store();msg='Restored.'}catch(err){msg='That is not a Pot backup.'}render()}
+  else if(t.dataset.tick){S.ticks[t.dataset.tick]=t.checked;store()}
+  else if(t.dataset.rule!==undefined){S.rules[t.dataset.rule]=t.value;store();const y=scrollY;render();scrollTo(0,y)}
+});
+render();
+</script>
+</body>
+</html>
